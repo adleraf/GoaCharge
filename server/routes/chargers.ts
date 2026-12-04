@@ -42,7 +42,7 @@ interface ChargerQuery {
   maxresults?: string;
 }
 
-router.get("/", async (req: Request<{}, {}, {}, ChargerQuery>, res: Response) => {
+router.get("/", async (req: Request<unknown, unknown, unknown, ChargerQuery>, res: Response) => {
   const apiKey = process.env.OPEN_CHARGE_MAP_API_KEY;
 
   if (!apiKey) {

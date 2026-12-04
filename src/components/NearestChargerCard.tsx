@@ -14,6 +14,8 @@ interface NearestChargerCardProps {
   distanceKm: number;
   onGoThere: () => void;
   onDismiss: () => void;
+  /** True while a driving route is being fetched */
+  isLoading?: boolean;
 }
 
 /** Human-readable status from OCM status type IDs. */
@@ -37,6 +39,7 @@ export function NearestChargerCard({
   distanceKm,
   onGoThere,
   onDismiss,
+  isLoading = false,
 }: NearestChargerCardProps) {
   const maxPower = station.connections.reduce<number | null>(
     (max, c) =>
@@ -99,11 +102,24 @@ export function NearestChargerCard({
       </div>
 
       {/* Action */}
-      <button className="nc-go-there-btn" onClick={onGoThere}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <polygon points="3 11 22 2 13 21 11 13 3 11" />
-        </svg>
-        Go There
+      <button
+        className={`nc-go-there-btn ${isLoading ? "nc-loading" : ""}`}
+        onClick={onGoThere}
+        disabled={isLoading}
+      >
+        {isLoading ? (
+          <>
+            <span className="nc-spinner" />
+            Calculating Route…
+          </>
+        ) : (
+          <>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
+            </svg>
+            Go There
+          </>
+        )}
       </button>
     </div>
   );

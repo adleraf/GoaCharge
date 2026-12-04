@@ -27,30 +27,29 @@ interface UseGeolocationReturn {
 export function useGeolocation(): UseGeolocationReturn {
   const [coords, setCoords] = useState<UserCoords | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [permissionState, setPermissionState] = useState<GeolocationPermission>("prompt");
+  const [permissionState, setPermissionState] = useState<GeolocationPermission>(() =>
+    typeof navigator !== "undefined" && !navigator.geolocation ? "unavailable" : "prompt"
+  );
   const [isWatching, setIsWatching] = useState(false);
   const watchIdRef = useRef<number | null>(null);
 
   // Query permission status on mount (Permission API is available in most browsers)
   useEffect(() => {
-    if (!navigator.geolocation) {
-      setPermissionState("unavailable");
+    if (!navigator.geolocation || !navigator.permissions) {
       return;
     }
 
-    if (navigator.permissions) {
-      navigator.permissions
-        .query({ name: "geolocation" })
-        .then((status) => {
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((status) => {
+        setPermissionState(status.state as GeolocationPermission);
+        status.addEventListener("change", () => {
           setPermissionState(status.state as GeolocationPermission);
-          status.addEventListener("change", () => {
-            setPermissionState(status.state as GeolocationPermission);
-          });
-        })
-        .catch(() => {
-          // Permissions API not supported — stay on "prompt"
         });
-    }
+      })
+      .catch(() => {
+        // Permissions API not supported — stay on "prompt"
+      });
   }, []);
 
   const startWatching = useCallback(() => {

@@ -34,7 +34,7 @@ interface OsrmRouteResponse {
  * Calls OSRM (Open Source Routing Machine) or a configured provider
  * and returns GeoJSON LineString + distanceKm + durationMin.
  */
-router.get("/", async (req: Request<{}, {}, {}, RouteQuery>, res: Response) => {
+router.get("/", async (req: Request<unknown, unknown, unknown, RouteQuery>, res: Response) => {
   const { originLat, originLng, destinationLat, destinationLng } = req.query;
 
   if (!originLat || !originLng || !destinationLat || !destinationLng) {

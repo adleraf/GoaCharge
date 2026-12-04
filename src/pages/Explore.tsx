@@ -5,7 +5,9 @@ import { TopBar, type FilterType } from "../components/TopBar";
 import { BottomStats } from "../components/BottomStats";
 import { StationDetailCard } from "../components/StationDetailCard";
 import { NearestChargerCard } from "../components/NearestChargerCard";
+import { RoutePanel } from "../components/RoutePanel";
 import { fetchChargers } from "../services/chargerService";
+import { fetchDrivingRoute, getUserLocation, type RouteData } from "../services/routeService";
 import { useGeolocation } from "../hooks/useGeolocation";
 import { findNearestStation, type NearestResult } from "../utils/geoUtils";
 import type { GoaChargeStation } from "../types/station";
@@ -27,6 +29,14 @@ export function Explore() {
   const [nearMeActive, setNearMeActive] = useState(false);
   const [nearMeDismissed, setNearMeDismissed] = useState(false);
 
+  // ── Routing state ──────────────────────────────────────────────
+  const [activeRoute, setActiveRoute] = useState<RouteData | null>(null);
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeStationName, setRouteStationName] = useState("");
+  const [fitRouteTrigger, setFitRouteTrigger] = useState(0);
+
   // Compute nearest station whenever user position or station list changes
   const nearestResult: NearestResult | null = useMemo(() => {
     if (!nearMeActive || !geo.coords || allStations.length === 0) return null;
@@ -47,10 +57,64 @@ export function Explore() {
     }
   }, [nearMeActive, geo]);
 
+  const startRouteToStation = useCallback(
+    async (station: GoaChargeStation) => {
+      setRouteLoading(true);
+      setRouteError(null);
+      setRouteStationName(station.name);
+
+      try {
+        const origin: [number, number] =
+          nearMeActive && geo.coords
+            ? [geo.coords.longitude, geo.coords.latitude]
+            : await getUserLocation();
+
+        const destination: [number, number] = [station.longitude, station.latitude];
+        const route = await fetchDrivingRoute(origin, destination);
+
+        setActiveRoute(route);
+        setIsNavigating(false);
+        setNearMeDismissed(true); // hide the nearest card once route is drawn
+        setSelectedStation(null); // close detail card so route & panel are unobstructed
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Route calculation failed";
+        setRouteError(message);
+        console.error("[Explore] Route calculation failed:", err);
+      } finally {
+        setRouteLoading(false);
+      }
+    },
+    [nearMeActive, geo.coords]
+  );
+
   const handleNearMeGoThere = useCallback(() => {
     if (!nearestResult) return;
-    handleSelectStation(nearestResult.station);
-  }, [nearestResult]);
+    void startRouteToStation(nearestResult.station);
+  }, [nearestResult, startRouteToStation]);
+
+  const handleNavigateToStation = useCallback(() => {
+    if (!selectedStation) return;
+    void startRouteToStation(selectedStation);
+  }, [selectedStation, startRouteToStation]);
+
+  const handleClearRoute = useCallback(() => {
+    setActiveRoute(null);
+    setIsNavigating(false);
+    setRouteError(null);
+    setRouteStationName("");
+    // Re-show the nearest charger card
+    setNearMeDismissed(false);
+  }, []);
+
+  const handleToggleNavigation = useCallback(() => {
+    setIsNavigating((prev) => !prev);
+  }, []);
+
+  const handleRecenterRoute = useCallback(() => {
+    if (activeRoute) {
+      setFitRouteTrigger((n) => n + 1);
+    }
+  }, [activeRoute]);
 
   const handleNearMeDismiss = useCallback(() => {
     setNearMeDismissed(true);
@@ -59,7 +123,6 @@ export function Explore() {
   // Fetch real Goa charging stations from our backend proxy
   useEffect(() => {
     let isMounted = true;
-    setLoading(true);
 
     fetchChargers()
       .then((res) => {
@@ -118,6 +181,7 @@ export function Explore() {
   const handleSelectStation = (station: GoaChargeStation) => {
     setSelectedStation(station);
     setFlyToCoords([station.longitude, station.latitude]);
+    setRouteError(null);
     // Close mobile drawer if open
     setIsMobileSidebarOpen(false);
   };
@@ -162,6 +226,9 @@ export function Explore() {
             selectedStationId={selectedStation?.ocmId ?? null}
             onSelectStation={handleSelectStation}
             flyToCoords={flyToCoords}
+            activeRoute={activeRoute}
+            isNavigating={isNavigating}
+            fitRouteTrigger={fitRouteTrigger}
             userLocation={nearMeActive ? geo.coords : null}
             isLocating={nearMeActive && geo.isWatching}
             onToggleNearMe={handleToggleNearMe}
@@ -169,17 +236,46 @@ export function Explore() {
         </div>
 
         {/* Nearest Charger Card (from Near Me feature) */}
-        {nearMeActive && nearestResult && !nearMeDismissed && (
+        {nearMeActive && nearestResult && !nearMeDismissed && !activeRoute && (
           <NearestChargerCard
             station={nearestResult.station}
             distanceKm={nearestResult.distanceKm}
             onGoThere={handleNearMeGoThere}
             onDismiss={handleNearMeDismiss}
+            isLoading={routeLoading}
           />
         )}
 
+        {/* Route Panel — shown when a driving route is active */}
+        {activeRoute && (
+          <RoutePanel
+            stationName={routeStationName}
+            distanceKm={activeRoute.distanceKm}
+            durationMin={activeRoute.durationMin}
+            isNavigating={isNavigating}
+            onToggleNavigation={handleToggleNavigation}
+            onClearRoute={handleClearRoute}
+            onRecenterRoute={handleRecenterRoute}
+          />
+        )}
+
+        {/* Route error toast */}
+        {routeError && (
+          <div className="explore-nearme-error-toast" role="alert">
+            <span>⚠️ {routeError}</span>
+            <button
+              type="button"
+              className="toast-dismiss-btn"
+              onClick={() => setRouteError(null)}
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {/* Geolocation error toast */}
-        {nearMeActive && geo.error && (
+        {nearMeActive && geo.error && !routeError && (
           <div className="explore-nearme-error-toast" role="alert">
             <span>📍 {geo.error}</span>
           </div>
@@ -191,6 +287,8 @@ export function Explore() {
             station={selectedStation}
             onClose={handleCloseDetail}
             onFocusOnMap={handleFocusStation}
+            onNavigate={handleNavigateToStation}
+            isCalculatingRoute={routeLoading}
           />
         )}
 

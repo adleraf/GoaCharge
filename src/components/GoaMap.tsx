@@ -12,7 +12,8 @@ interface GoaMapProps {
   flyToCoords?: [number, number] | null;
   activeRoute?: RouteData | null;
   isNavigating?: boolean;
-  onFitRoute?: () => void;
+  /** Incrementing counter to re-fit the active route bounds */
+  fitRouteTrigger?: number;
   /** Live user position from geolocation (null when unavailable) */
   userLocation?: UserCoords | null;
   /** Whether geolocation watch is currently active */
@@ -31,6 +32,7 @@ export default function GoaMap({
   flyToCoords,
   activeRoute,
   isNavigating = false,
+  fitRouteTrigger = 0,
   userLocation,
   isLocating = false,
   onToggleNearMe,
@@ -46,6 +48,11 @@ export default function GoaMap({
   const stateLabelMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pulseGoaBoundaryRef = useRef<(() => void) | null>(null);
   const hasFlownToUserRef = useRef(false);
+  const activeRouteRef = useRef<RouteData | null | undefined>(activeRoute);
+
+  useEffect(() => {
+    activeRouteRef.current = activeRoute;
+  }, [activeRoute]);
 
   // Initialize MapLibre
   useEffect(() => {
@@ -128,7 +135,7 @@ export default function GoaMap({
           holes = [geom.coordinates[0]];
         }
 
-        const maskGeoJSON = {
+        const maskGeoJSON: maplibregl.GeoJSONSourceSpecification["data"] = {
           type: "FeatureCollection",
           features: [
             {
@@ -145,7 +152,7 @@ export default function GoaMap({
         // Source: Outside Goa mask (world polygon with Goa as cutout holes)
         map.current.addSource("goa-mask", {
           type: "geojson",
-          data: maskGeoJSON as any,
+          data: maskGeoJSON,
         });
 
         // Layer: Outside Goa dimming overlay (quiet, less saturated, yet roads & geography remain visible)
@@ -594,10 +601,8 @@ export default function GoaMap({
     markersRef.current.clear();
 
     stations.forEach((station) => {
-      const isSelected = station.ocmId === selectedStationId;
-
       const el = document.createElement("div");
-      el.className = `ev-map-marker ${isSelected ? "selected" : ""}`;
+      el.className = "ev-map-marker";
       el.setAttribute("role", "button");
       el.setAttribute("aria-label", `${station.name} (${station.town || "Goa"})`);
       el.setAttribute("tabindex", "0");
@@ -622,6 +627,14 @@ export default function GoaMap({
         onSelectStation(station);
       });
 
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          onSelectStation(station);
+        }
+      });
+
       const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
         .setLngLat([station.longitude, station.latitude])
         .addTo(map.current!);
@@ -630,7 +643,7 @@ export default function GoaMap({
     });
   }, [stations, onSelectStation]);
 
-  // Update marker selection classes when selectedStationId changes
+  // Update marker selection classes when stations or selectedStationId change
   useEffect(() => {
     markersRef.current.forEach(({ el }, id) => {
       if (id === selectedStationId) {
@@ -639,7 +652,7 @@ export default function GoaMap({
         el.classList.remove("selected");
       }
     });
-  }, [selectedStationId]);
+  }, [stations, selectedStationId]);
 
   // FlyTo coordinates when flyToCoords changes (and no route is actively being fitted)
   useEffect(() => {
@@ -654,7 +667,7 @@ export default function GoaMap({
     });
   }, [flyToCoords, activeRoute]);
 
-  // ── Synchronize Active Route with MapLibre Source and User Marker ───
+  // ── Synchronize Active Route with MapLibre Source & Viewport ───
   useEffect(() => {
     if (!map.current) return;
 
@@ -668,26 +681,7 @@ export default function GoaMap({
         source.setData(activeRoute.geometry);
       }
 
-      // 2. Add or update user location origin marker
-      if (!userMarkerRef.current) {
-        const el = document.createElement("div");
-        el.className = "user-location-marker";
-        el.innerHTML = `
-          <div class="user-pulse-ring"></div>
-          <div class="user-dot">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="12" cy="12" r="8"></circle>
-            </svg>
-          </div>
-        `;
-        userMarkerRef.current = new maplibregl.Marker({ element: el })
-          .setLngLat(activeRoute.origin)
-          .addTo(map.current);
-      } else {
-        userMarkerRef.current.setLngLat(activeRoute.origin);
-      }
-
-      // 3. Automatically fit route in viewport
+      // 2. Fit route in viewport with responsive padding
       const coords = activeRoute.geometry.coordinates;
       if (coords.length > 0) {
         const bounds = coords.reduce(
@@ -695,29 +689,55 @@ export default function GoaMap({
           new maplibregl.LngLatBounds(coords[0], coords[0])
         );
 
+        const width = mapContainer.current?.clientWidth ?? window.innerWidth;
+        const padding =
+          width <= 768
+            ? { top: 90, bottom: 260, left: 40, right: 40 }
+            : { top: 100, bottom: 120, left: Math.min(360, Math.floor(width * 0.38)), right: 100 };
+
         map.current.fitBounds(bounds, {
-          padding: { top: 100, bottom: 120, left: 360, right: 100 },
+          padding,
           duration: 1200,
           essential: true,
           maxZoom: 15,
         });
       }
-    } else {
+    } else if (source) {
       // Clear route line
-      if (source) {
-        source.setData({
-          type: "FeatureCollection",
-          features: [],
-        });
-      }
-
-      // Remove user origin marker
-      if (userMarkerRef.current) {
-        userMarkerRef.current.remove();
-        userMarkerRef.current = null;
-      }
+      source.setData({
+        type: "FeatureCollection",
+        features: [],
+      });
     }
-  }, [activeRoute]);
+  }, [activeRoute, fitRouteTrigger]);
+
+  // ── Show route origin marker only when Near Me live marker isn't active ───
+  useEffect(() => {
+    if (!map.current) return;
+
+    if (activeRoute && !userLocation) {
+      if (!userMarkerRef.current) {
+        const el = document.createElement("div");
+        el.className = "nearme-user-marker";
+        el.innerHTML = `
+          <div class="nearme-pulse-ring"></div>
+          <div class="nearme-pulse-ring nearme-pulse-ring-2"></div>
+          <div class="nearme-accuracy-circle"></div>
+          <div class="nearme-dot">
+            <div class="nearme-dot-core"></div>
+          </div>
+        `;
+        userMarkerRef.current = new maplibregl.Marker({ element: el, anchor: "center" })
+          .setLngLat(activeRoute.origin)
+          .addTo(map.current);
+      } else {
+        userMarkerRef.current.setLngLat(activeRoute.origin);
+      }
+    } else if (userMarkerRef.current) {
+      userMarkerRef.current.remove();
+      userMarkerRef.current = null;
+    }
+  }, [activeRoute, userLocation]);
 
   // Adjust pitch when navigation preview mode toggles
   useEffect(() => {
@@ -755,8 +775,8 @@ export default function GoaMap({
         nearMeMarkerRef.current.setLngLat(lngLat);
       }
 
-      // Fly to user on first fix only
-      if (!hasFlownToUserRef.current) {
+      // Fly to user on first fix only (don't override an active route camera)
+      if (!hasFlownToUserRef.current && !activeRouteRef.current) {
         hasFlownToUserRef.current = true;
         map.current.flyTo({
           center: lngLat,
