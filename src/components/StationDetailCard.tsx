@@ -1,4 +1,9 @@
 import type { GoaChargeStation } from "../types/station";
+import {
+  getConnectorTypeName,
+  getCurrentTypeName,
+  getMaxPowerKW,
+} from "../utils/stationUtils";
 
 interface StationDetailCardProps {
   station: GoaChargeStation;
@@ -6,38 +11,6 @@ interface StationDetailCardProps {
   onFocusOnMap: () => void;
   onNavigate?: () => void;
   isCalculatingRoute?: boolean;
-}
-
-/** Formats standard connector types into clean readable names */
-function getConnectorTypeName(typeId: number | null, customName?: string | null): string {
-  if (customName) return customName;
-  switch (typeId) {
-    case 33:
-      return "CCS-2 (DC)";
-    case 25:
-      return "Type 2 (AC)";
-    case 1036:
-      return "Type 2 Cable";
-    case 2:
-      return "CHAdeMO";
-    case 28:
-      return "GB/T (DC)";
-    default:
-      return typeId ? `Connector #${typeId}` : "Standard EV Plug";
-  }
-}
-
-function getCurrentTypeName(currentTypeId: number | null): string {
-  switch (currentTypeId) {
-    case 30:
-      return "DC Fast";
-    case 20:
-      return "AC 3-Phase";
-    case 10:
-      return "AC 1-Phase";
-    default:
-      return "";
-  }
 }
 
 export function StationDetailCard({
@@ -48,10 +21,7 @@ export function StationDetailCard({
   isCalculatingRoute = false,
 }: StationDetailCardProps) {
   // Compute max power available at this station
-  const maxPower = station.connections.reduce<number | null>((max, c) => {
-    if (c.powerKW == null) return max;
-    return max == null ? c.powerKW : Math.max(max, c.powerKW);
-  }, null);
+  const maxPower = getMaxPowerKW(station);
 
   const fullAddress = [
     station.addressLine1,

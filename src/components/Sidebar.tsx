@@ -1,15 +1,21 @@
 import { Brand } from './Brand';
 import type { GoaChargeStation } from '../types/station';
+import type { GoaChargeSession } from '../utils/session';
+import { getMaxPowerKW } from '../utils/stationUtils';
+
+export type ExploreTab = 'Map' | 'Stations' | 'Plan Route' | 'Analytics';
 
 interface SidebarProps {
   stations: GoaChargeStation[];
   loading: boolean;
   selectedStationId: number | null;
   onSelectStation: (station: GoaChargeStation) => void;
-  activeNavTab?: string;
-  onNavTabChange?: (tab: string) => void;
+  activeNavTab?: ExploreTab;
+  onNavTabChange?: (tab: ExploreTab) => void;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
+  session?: GoaChargeSession | null;
+  onSignOut?: () => void;
 }
 
 export function Sidebar({
@@ -21,8 +27,10 @@ export function Sidebar({
   onNavTabChange,
   isOpenMobile = false,
   onCloseMobile,
+  session,
+  onSignOut,
 }: SidebarProps) {
-  const navItems = [
+  const navItems: { label: ExploreTab; icon: string }[] = [
     { label: 'Map', icon: 'map' },
     { label: 'Stations', icon: 'ev-station' },
     { label: 'Plan Route', icon: 'route' },
@@ -51,12 +59,17 @@ export function Sidebar({
       </div>
 
       {/* Main Nav Tabs */}
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" aria-label="Explorer sections">
         {navItems.map((item) => (
           <button
             key={item.label}
+            type="button"
             className={`nav-item ${activeNavTab === item.label ? 'active' : ''}`}
-            onClick={() => onNavTabChange?.(item.label)}
+            aria-current={activeNavTab === item.label ? 'page' : undefined}
+            onClick={() => {
+              onNavTabChange?.(item.label);
+              onCloseMobile?.();
+            }}
           >
             <NavIcon name={item.icon} />
             <span>{item.label}</span>
@@ -97,10 +110,7 @@ export function Sidebar({
             /* Station Cards */
             stations.map((st) => {
               const isSelected = selectedStationId === st.ocmId;
-              const maxPower = st.connections.reduce<number | null>(
-                (max, c) => (c.powerKW != null ? (max == null ? c.powerKW : Math.max(max, c.powerKW)) : max),
-                null
-              );
+              const maxPower = getMaxPowerKW(st);
 
               return (
                 <div
@@ -161,16 +171,33 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer message */}
+      {/* Footer message & session status */}
       <div className="sidebar-footer">
-        <div className="footer-greener">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"></path>
-            <path d="M12 6v6l4 2"></path>
-          </svg>
-          A Greener
+        <div className="sidebar-footer-brand">
+          <div className="footer-greener">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"></path>
+              <path d="M12 6v6l4 2"></path>
+            </svg>
+            A Greener
+          </div>
+          <div className="footer-subtext">Goa is a Happier Goa</div>
         </div>
-        <div className="footer-subtext">Goa is a Happier Goa</div>
+        {onSignOut && (
+          <div className="sidebar-session-row">
+            <span className="session-identity" title={session?.email || 'Guest session'}>
+              {session?.email ? session.email : 'Guest Mode'}
+            </span>
+            <button
+              type="button"
+              className="session-signout-btn"
+              onClick={onSignOut}
+              title="Return to sign-in page"
+            >
+              Sign Out
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );

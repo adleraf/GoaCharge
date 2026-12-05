@@ -1,28 +1,84 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import GoaMap from "../components/GoaMap";
-import { Sidebar } from "../components/Sidebar";
+import { Sidebar, type ExploreTab } from "../components/Sidebar";
 import { TopBar, type FilterType } from "../components/TopBar";
 import { BottomStats } from "../components/BottomStats";
 import { StationDetailCard } from "../components/StationDetailCard";
 import { NearestChargerCard } from "../components/NearestChargerCard";
 import { RoutePanel } from "../components/RoutePanel";
-import { fetchChargers } from "../services/chargerService";
+import { StationsView } from "../components/StationsView";
+import { PlanRouteView } from "../components/PlanRouteView";
+import { AnalyticsView } from "../components/AnalyticsView";
+import { fetchChargers, type ChargersApiResponse } from "../services/chargerService";
 import { fetchDrivingRoute, getUserLocation, type RouteData } from "../services/routeService";
 import { useGeolocation } from "../hooks/useGeolocation";
 import { findNearestStation, type NearestResult } from "../utils/geoUtils";
 import type { GoaChargeStation } from "../types/station";
+import type { GoaChargeSession } from "../utils/session";
 import "../styles/explore.css";
 
-export function Explore() {
+interface ExploreProps {
+  session?: GoaChargeSession | null;
+  onSignOut?: () => void;
+}
+
+const TAB_TO_QUERY: Record<ExploreTab, string> = {
+  Map: "map",
+  Stations: "stations",
+  "Plan Route": "route",
+  Analytics: "analytics",
+};
+
+function tabFromLocation(): ExploreTab {
+  if (typeof window === "undefined") return "Map";
+  const raw = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+  switch (raw) {
+    case "stations":
+      return "Stations";
+    case "route":
+      return "Plan Route";
+    case "analytics":
+      return "Analytics";
+    default:
+      return "Map";
+  }
+}
+
+export function Explore({ session, onSignOut }: ExploreProps) {
   const [allStations, setAllStations] = useState<GoaChargeStation[]>([]);
+  const [chargersMeta, setChargersMeta] = useState<ChargersApiResponse["meta"] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [activeNavTab, setActiveNavTab] = useState<ExploreTab>(() => tabFromLocation());
   const [selectedStation, setSelectedStation] = useState<GoaChargeStation | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterType>("all");
   const [flyToCoords, setFlyToCoords] = useState<[number, number] | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  // Sync tab with browser Back/Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveNavTab(tabFromLocation());
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const handleNavTabChange = useCallback((tab: ExploreTab) => {
+    setActiveNavTab(tab);
+    const url = new URL(window.location.href);
+    if (tab === "Map") {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", TAB_TO_QUERY[tab]);
+    }
+    const nextUrl = `${url.pathname}${url.search}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.pushState(null, "", nextUrl);
+    }
+  }, []);
 
   // ── Geolocation / Near Me ─────────────────────────────────────────
   const geo = useGeolocation();
@@ -76,6 +132,7 @@ export function Explore() {
         setIsNavigating(false);
         setNearMeDismissed(true); // hide the nearest card once route is drawn
         setSelectedStation(null); // close detail card so route & panel are unobstructed
+        handleNavTabChange("Map");
       } catch (err) {
         const message = err instanceof Error ? err.message : "Route calculation failed";
         setRouteError(message);
@@ -84,7 +141,20 @@ export function Explore() {
         setRouteLoading(false);
       }
     },
-    [nearMeActive, geo.coords]
+    [nearMeActive, geo.coords, handleNavTabChange]
+  );
+
+  const handleShowPlannedRouteOnMap = useCallback(
+    (route: RouteData, destinationStation: GoaChargeStation) => {
+      setActiveRoute(route);
+      setRouteStationName(destinationStation.name);
+      setIsNavigating(false);
+      setRouteError(null);
+      setNearMeDismissed(true);
+      setSelectedStation(null);
+      handleNavTabChange("Map");
+    },
+    [handleNavTabChange]
   );
 
   const handleNearMeGoThere = useCallback(() => {
@@ -128,6 +198,7 @@ export function Explore() {
       .then((res) => {
         if (!isMounted) return;
         setAllStations(res.stations);
+        setChargersMeta(res.meta);
         setLoading(false);
       })
       .catch((err) => {
@@ -170,6 +241,7 @@ export function Explore() {
           (s.town && s.town.toLowerCase().includes(q)) ||
           (s.addressLine1 && s.addressLine1.toLowerCase().includes(q)) ||
           (s.operatorName && s.operatorName.toLowerCase().includes(q)) ||
+          (s.operatorId != null && `ocm operator #${s.operatorId}`.includes(q)) ||
           (s.district && s.district.toLowerCase().includes(q))
       );
     }
@@ -182,9 +254,20 @@ export function Explore() {
     setSelectedStation(station);
     setFlyToCoords([station.longitude, station.latitude]);
     setRouteError(null);
-    // Close mobile drawer if open
     setIsMobileSidebarOpen(false);
+    if (activeNavTab !== "Map") {
+      handleNavTabChange("Map");
+    }
   };
+
+  const handleFilterOperatorInDirectory = useCallback(
+    (operatorQuery: string) => {
+      setSearchQuery(operatorQuery);
+      setActiveFilter("all");
+      handleNavTabChange("Stations");
+    },
+    [handleNavTabChange]
+  );
 
   const handleCloseDetail = () => {
     setSelectedStation(null);
@@ -204,22 +287,16 @@ export function Explore() {
         loading={loading}
         selectedStationId={selectedStation?.ocmId ?? null}
         onSelectStation={handleSelectStation}
+        activeNavTab={activeNavTab}
+        onNavTabChange={handleNavTabChange}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        session={session}
+        onSignOut={onSignOut}
       />
 
       {/* Main Map View Area */}
       <main className="explore-main">
-        <TopBar
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          stations={allStations}
-          onSelectStation={handleSelectStation}
-          activeFilter={activeFilter}
-          onFilterChange={setActiveFilter}
-          onToggleMobileMenu={() => setIsMobileSidebarOpen((prev) => !prev)}
-        />
-
         <div className="map-wrapper">
           <GoaMap
             stations={filteredStations}
@@ -235,27 +312,101 @@ export function Explore() {
           />
         </div>
 
-        {/* Nearest Charger Card (from Near Me feature) */}
-        {nearMeActive && nearestResult && !nearMeDismissed && !activeRoute && (
-          <NearestChargerCard
-            station={nearestResult.station}
-            distanceKm={nearestResult.distanceKm}
-            onGoThere={handleNearMeGoThere}
-            onDismiss={handleNearMeDismiss}
-            isLoading={routeLoading}
+        {/* Map-mode overlays */}
+        {activeNavTab === "Map" && (
+          <>
+            <TopBar
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              stations={allStations}
+              onSelectStation={handleSelectStation}
+              activeFilter={activeFilter}
+              onFilterChange={setActiveFilter}
+              onToggleMobileMenu={() => setIsMobileSidebarOpen((prev) => !prev)}
+            />
+            {/* Nearest Charger Card (from Near Me feature) */}
+            {nearMeActive && nearestResult && !nearMeDismissed && !activeRoute && (
+              <NearestChargerCard
+                station={nearestResult.station}
+                distanceKm={nearestResult.distanceKm}
+                onGoThere={handleNearMeGoThere}
+                onDismiss={handleNearMeDismiss}
+                isLoading={routeLoading}
+              />
+            )}
+
+            {/* Route Panel — shown when a driving route is active */}
+            {activeRoute && (
+              <RoutePanel
+                stationName={routeStationName}
+                distanceKm={activeRoute.distanceKm}
+                durationMin={activeRoute.durationMin}
+                isNavigating={isNavigating}
+                onToggleNavigation={handleToggleNavigation}
+                onClearRoute={handleClearRoute}
+                onRecenterRoute={handleRecenterRoute}
+              />
+            )}
+
+            {/* Selected Station Detail Panel */}
+            {selectedStation && (
+              <StationDetailCard
+                station={selectedStation}
+                onClose={handleCloseDetail}
+                onFocusOnMap={handleFocusStation}
+                onNavigate={handleNavigateToStation}
+                isCalculatingRoute={routeLoading}
+              />
+            )}
+
+            {/* Dynamic Statistics Bar */}
+            <BottomStats
+              stations={allStations}
+              activeFilter={activeFilter}
+              onFilterChange={setActiveFilter}
+            />
+          </>
+        )}
+
+        {/* Secondary Tab Views (GoaMap stays mounted underneath) */}
+        {activeNavTab === "Stations" && (
+          <StationsView
+            stations={filteredStations}
+            loading={loading}
+            error={error}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            activeFilter={activeFilter}
+            onFilterChange={setActiveFilter}
+            userLocation={nearMeActive ? geo.coords : null}
+            onRequestNearMe={handleToggleNearMe}
+            onViewOnMap={handleSelectStation}
+            onNavigateToStation={(st) => void startRouteToStation(st)}
+            isCalculatingRoute={routeLoading}
+            onToggleMobileMenu={() => setIsMobileSidebarOpen((prev) => !prev)}
           />
         )}
 
-        {/* Route Panel — shown when a driving route is active */}
-        {activeRoute && (
-          <RoutePanel
-            stationName={routeStationName}
-            distanceKm={activeRoute.distanceKm}
-            durationMin={activeRoute.durationMin}
-            isNavigating={isNavigating}
-            onToggleNavigation={handleToggleNavigation}
-            onClearRoute={handleClearRoute}
-            onRecenterRoute={handleRecenterRoute}
+        {activeNavTab === "Plan Route" && (
+          <PlanRouteView
+            stations={allStations}
+            loading={loading}
+            userLocation={nearMeActive ? geo.coords : null}
+            initialDestination={selectedStation}
+            onShowRouteOnMap={handleShowPlannedRouteOnMap}
+            onViewStationOnMap={handleSelectStation}
+            onToggleMobileMenu={() => setIsMobileSidebarOpen((prev) => !prev)}
+          />
+        )}
+
+        {activeNavTab === "Analytics" && (
+          <AnalyticsView
+            stations={allStations}
+            meta={chargersMeta}
+            loading={loading}
+            error={error}
+            onFilterOperatorInDirectory={handleFilterOperatorInDirectory}
+            onToggleMobileMenu={() => setIsMobileSidebarOpen((prev) => !prev)}
           />
         )}
 
@@ -281,26 +432,8 @@ export function Explore() {
           </div>
         )}
 
-        {/* Selected Station Detail Panel */}
-        {selectedStation && (
-          <StationDetailCard
-            station={selectedStation}
-            onClose={handleCloseDetail}
-            onFocusOnMap={handleFocusStation}
-            onNavigate={handleNavigateToStation}
-            isCalculatingRoute={routeLoading}
-          />
-        )}
-
-        {/* Dynamic Statistics Bar */}
-        <BottomStats
-          stations={allStations}
-          activeFilter={activeFilter}
-          onFilterChange={setActiveFilter}
-        />
-
         {/* Error Notification */}
-        {error && (
+        {error && activeNavTab === "Map" && (
           <div className="explore-error-toast" role="alert">
             <span>⚠️ {error}</span>
           </div>

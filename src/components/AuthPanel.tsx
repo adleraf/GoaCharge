@@ -1,19 +1,31 @@
 import { useState } from 'react';
+import type { GoaChargeSession } from '../utils/session';
 
 interface AuthPanelProps {
-  onLogin: () => void;
+  onLogin: (session: GoaChargeSession) => void;
+  existingSession?: GoaChargeSession | null;
 }
 
-export const AuthPanel: React.FC<AuthPanelProps> = ({ onLogin }) => {
-  const [email, setEmail] = useState('');
+export const AuthPanel: React.FC<AuthPanelProps> = ({ onLogin, existingSession }) => {
+  const [email, setEmail] = useState(existingSession?.email ?? '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
-  e.preventDefault();
-  console.log("Login attempt", { email });
-  onLogin();
-};
+    e.preventDefault();
+    onLogin({
+      mode: 'member',
+      email: email.trim(),
+      signedInAt: new Date().toISOString(),
+    });
+  };
+
+  const handleGuestContinue = () => {
+    onLogin({
+      mode: 'guest',
+      signedInAt: new Date().toISOString(),
+    });
+  };
 
   return (
     <div className="glass-panel animate-fade-in-up delay-200" style={{ padding: '2rem', width: '100%', maxWidth: '420px' }}>
@@ -88,12 +100,14 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ onLogin }) => {
         </div>
 
         <button
-         type="button"
-  className="btn btn-secondary"
-  onClick={onLogin}
->
-  Continue as Guest
-</button> 
+          type="button"
+          className="btn btn-secondary"
+          onClick={existingSession ? () => onLogin(existingSession) : handleGuestContinue}
+        >
+          {existingSession
+            ? `Continue as ${existingSession.email || 'Guest'}`
+            : 'Continue as Guest'}
+        </button> 
       </form>
     </div>
   );
